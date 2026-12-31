@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runner import command  # noqa: E402
 
-CODE_VERSION = "1.16.0"  # equal to version.py, runner.py and hook.py: the hook checks they match
+CODE_VERSION = "1.16.1"  # equal to version.py, runner.py and hook.py: the hook checks they match
 
 KINDS = ("rule", "lesson", "status", "pointer", "design", "approval")
 # rule: the owner's rules, preferences and facts about the owner. lesson: learned from an incident or test.
@@ -2513,7 +2513,7 @@ def plan_onboarding(d, a, today) -> tuple:
     for client, outcome, tasks_f, shown in zip(checks, a.outcome or [], a.tasks or [], a.inputs or []):
         if not Path(tasks_f).is_file():
             raise Refused(f"no tasks file {tasks_f}")
-        h, files, cant = steps.inputs_hash(top, client, d)
+        h, files, cant = steps.inputs_hash(top, client)
         if not h.startswith(shown.lower()) or len(shown) < 12:
             raise Refused(f"the {client} rule inputs here are now {h[:12]}, not {shown}: they changed "
                           "during or after the check, so its result can't stand for them; run it again")
@@ -2660,7 +2660,7 @@ def save_onboarding(d: Path, changes: dict) -> str:
     state, done = steps.load(d), []
     cs = changes.get("checks") or ([changes["check"]] if changes.get("check") else [])  # "check": before 1.14.7
     for c in cs:  # every one checked before anything is written
-        h, _, _ = steps.inputs_hash(Path(c["folder"]), c["client"], d)
+        h, _, _ = steps.inputs_hash(Path(c["folder"]), c["client"])
         if h != c["inputs"]:
             raise Refused(f"the {c['client']} rule inputs changed since the box was shown")
         if hashlib.sha256(Path(c["tasks"]).read_bytes()).hexdigest() != c["tasks_sha256"]:

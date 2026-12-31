@@ -2959,9 +2959,9 @@ class OnboardingSteps(Base):
         self.check("codex", "pass")
         self.assertIn("done: codex: passed", self.onboarding())
         (self.proj / "AGENTS.md").write_text("- Rule one.\n- Rule two, changed.\n", encoding="utf-8")
-        self.assertIn("needed: codex: rule inputs changed", self.onboarding())
+        self.assertIn("needed: codex: no check saved for the current rule files", self.onboarding())
 
-    def test_record_edited_on_its_second_line_after_a_pass_needs_a_new_claude_check(self):
+    def test_only_a_rule_file_change_puts_a_claude_pass_out_of_date(self):
         self.add(key="deploy-target", statement="Pipelines deploy to Kubernetes CronJobs.\nSecond line.")
         self.say("--history", "onboarded", "--clients", "claude")
         self.check("claude", "pass")
@@ -2969,7 +2969,25 @@ class OnboardingSteps(Base):
         code, _, err = self.run_mem("update", "--key", "deploy-target", "--rev", "1",
                                     "--statement", "Pipelines deploy to Kubernetes CronJobs.\nSecond line, changed.")
         self.assertEqual(code, 0, err)
-        self.assertIn("needed: claude: rule inputs changed", self.onboarding())
+        self.add(key="deploy-day", statement="Deploys run on Mondays.")
+        self.assertIn("done: claude: passed", self.onboarding())  # a changed and a new record leave it standing
+        (self.proj / "AGENTS.md").write_text("- Rule one.\n", encoding="utf-8")
+        (self.proj / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        self.check("claude", "pass")
+        (self.proj / "AGENTS.md").write_text("- Rule one, changed.\n", encoding="utf-8")  # an imported file
+        self.assertIn("needed: claude: no check saved for the current rule files", self.onboarding())
+
+    def test_a_claude_pass_saved_before_1_16_1_never_counts(self):
+        import hashlib
+        (self.proj / "CLAUDE.md").write_text("- Rule one.\n", encoding="utf-8")
+        self.say("--history", "onboarded", "--clients", "claude")
+        self.check("claude", "pass")
+        f = self.d / "onboarding.json"
+        state = json.loads(f.read_text(encoding="utf-8"))
+        # as 1.16.0 saved it with no records in the store
+        state["checks"][-1]["inputs"] = hashlib.sha256(b"CLAUDE.md\0- Rule one.\n\0").hexdigest()
+        f.write_text(json.dumps(state), encoding="utf-8")
+        self.assertIn("needed: claude: no check saved for the current rule files", self.onboarding())
 
     def test_a_check_whose_inputs_changed_while_it_ran_is_refused(self):
         self.say("--history", "onboarded", "--clients", "claude")

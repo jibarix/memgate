@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.1 (2026-12-31)
+
+- **Load check:** Claude's goes out of date only when the project's `CLAUDE.md` or a file it imports (such as
+  `AGENTS.md`) changes, not each time memgate saves or updates a memory. Claude load checks saved with 1.16.0 are asked
+  for once more. An `AGENTS.md` that no `CLAUDE.md` imports isn't covered.
+
 ## 1.16.0 (2026-12-30)
 
 The first public release. The version number continues from private development.

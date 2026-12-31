@@ -2,7 +2,7 @@
 exact text, so every command memgate prints or allows uses it."""
 import os
 
-CODE_VERSION = "1.16.0"  # equal to version.py, mem.py and hook.py: the hook checks they match
+CODE_VERSION = "1.16.1"  # equal to version.py, mem.py and hook.py: the hook checks they match
 
 RUN = "py -3.13 -I" if os.name == "nt" else "python3 -I"
 

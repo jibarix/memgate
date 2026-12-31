@@ -8,7 +8,7 @@ look alike, and a hook.py from before 1.4.2 has no check.
 """
 import json, os, re, shlex, sys
 
-CODE_VERSION = "1.16.0"  # equal to version.py, mem.py and runner.py
+CODE_VERSION = "1.16.1"  # equal to version.py, mem.py and runner.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

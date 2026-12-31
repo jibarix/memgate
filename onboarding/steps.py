@@ -161,18 +161,16 @@ def rule_inputs(top: Path, client: str) -> tuple:
     return seen, cant
 
 
-def inputs_hash(top: Path, client: str, d: Path) -> tuple:
-    """(hash, files, can't verify). For Claude the store's records count too: every active and held
-    record's full text (more than the start text shows, so any edit to a record asks for a new check)."""
+def inputs_hash(top: Path, client: str) -> tuple:
+    """(hash, files, can't verify) of the client's rule files. The store's records don't count: capture and
+    the background cleanup change them on their own, so counting them kept putting passes out of date."""
     files, cant = rule_inputs(top, client)
-    h = hashlib.sha256()
+    # Marked for Claude, so no result saved before 1.16.1 matches: with an empty store its hash was the same as
+    # one without records, and an old pass would hide a later failure whose hash counted them.
+    h = hashlib.sha256(b"rule files only\0" if client == "claude" else b"")
     for f in files:
         h.update(str(f.relative_to(top) if f.is_relative_to(top) else f).replace("\\", "/").encode() + b"\0")
         h.update(f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
-    if client == "claude" and d.is_dir():
-        for sub in ("active", "quarantine"):
-            for f in sorted((d / sub).glob("*.md")):
-                h.update(f"{sub}/{f.name}".encode() + b"\0" + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest(), files, cant
 
 
@@ -488,7 +486,7 @@ def load_check(ctx, clients=None) -> dict:
         return {}
     out = {}
     for c in clients:
-        h, files, cant = inputs_hash(ctx["top"], c, ctx["store"])
+        h, files, cant = inputs_hash(ctx["top"], c)
         runs = [r for r in ctx["state"].get("checks", []) if r.get("folder") == ctx["folder_key"] and r.get("client") == c]
         names = ", ".join(str(f.relative_to(ctx["top"]) if f.is_relative_to(ctx["top"]) else f) for f in files) or "no rule files"
         extra = f"; inputs {h[:12]}" + (f"; can't verify: {', '.join(cant)}" if cant else "")
@@ -500,7 +498,7 @@ def load_check(ctx, clients=None) -> dict:
         elif match:
             out[c] = (NEEDED, f"failed {match[-1].get('date', '?')} with the current {names}; run it again after fixing{extra}")
         else:
-            out[c] = (NEEDED, ("rule inputs changed since the last check" if runs else "no check saved") + f" ({names}){extra}")
+            out[c] = (NEEDED, ("no check saved for the current rule files" if runs else "no check saved") + f" ({names}){extra}")
     return out
 
 
