@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runner import command  # noqa: E402
 
-CODE_VERSION = "1.16.1"  # equal to version.py, runner.py and hook.py: the hook checks they match
+CODE_VERSION = "1.16.2"  # equal to version.py, runner.py and hook.py: the hook checks they match
 
 KINDS = ("rule", "lesson", "status", "pointer", "design", "approval")
 # rule: the owner's rules, preferences and facts about the owner. lesson: learned from an incident or test.

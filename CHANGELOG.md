@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.2 (2026-12-31)
+
+No change to how memgate works.
+
+- **README:** the quick start covers what a practice install in an empty folder ran into: Claude Code's own first
+  questions, what to ask for in the second session, and when a new memory is saved and loaded.
+- **Plugin description:** says memgate is best started in a new project, and that the plugin alone installs only the
+  skills.
+
 ## 1.16.1 (2026-12-31)
 
 - **Load check:** Claude's goes out of date only when the project's `CLAUDE.md` or a file it imports (such as

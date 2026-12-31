@@ -5,7 +5,7 @@
     {
       "name": "memgate",
       "source": "./",
-      "description": "memgate's skills: memory-sort, memory-optimizer and wider-rules, switched on per onboarded project, and try-memgate, a test on your own project"
+      "description": "Checked memory for Claude Code, best started in a new project; you can also add it to one you already have. This plugin installs only memgate's skills: to turn the memory on, follow the README."
     }
   ]
 }

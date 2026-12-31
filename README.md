@@ -71,14 +71,18 @@ These steps are for a new project. If Claude Code has already worked in the proj
 notes and messages to Claude and changes the project's instruction files without asking.
 
 1. Clone this repository.
-2. Open Claude Code in the new project and ask: "Install memgate from `PATH/TO/memgate`,
-   following its INSTALL.md." It asks where memgate should live, shows you the settings it will change and waits for
-   your yes.
-3. Start a new session there and ask it to finish the install. A box asks to switch on memgate's skills in this
-   project. Another offers to add memgate's hooks and permissions to your settings for all projects, so that any
-   session can set one up; you can decline that one.
+2. Open Claude Code in the new project. The first time, it may ask whether you trust the folder; answer yes to go on
+   ("No" closes it). Other questions it may ask at first, such as a new display or using your Chrome browser, aren't
+   memgate's; answer them as you like. Then ask: "Install memgate from `PATH/TO/memgate`, following its INSTALL.md."
+   It asks where memgate should live, shows you the settings it will change and waits for your yes.
+3. Start a new session there and ask: "Finish the memgate install here, following INSTALL.md in
+   `PATH/TO/INSTALLED/memgate`." A box asks to switch on memgate's skills in this project. It may also offer
+   to add memgate's hooks and permissions to your settings for all projects, so that any session can set one up; you
+   can decline, or ask for it later.
 4. To have memgate save memories by itself, ask: "Turn on memgate's capture here, reading my messages from today on."
-   A box says what capture reads, sends and saves; approve it to turn it on.
+   A box says what capture reads, sends and saves; approve it to turn it on. From then on, what you say in one session
+   is read in the background when you open the next one, and the sessions you open after that load what was saved. A
+   notice at the start of a session lists it.
 
 The boxes in steps 3 and 4 need a permission mode that can show them, so not bypass or don't-ask mode.
 
@@ -87,12 +91,12 @@ Without step 4, new memories come only from what a session chooses to save.
 A new project starts with an empty memory. The tests above used projects that already had a history, with capture's
 memories and searchable conversations, so they don't show how much memgate helps in a project's first days.
 
-You turn memgate on one project at a time. The all-projects box in step 3 leaves your other projects' memory settings
-alone: until you set a project up, memgate doesn't load memories or start capture or cleanup there.
+You turn memgate on one project at a time. Adding it to all projects in step 3 leaves your other projects' memory
+settings alone: until you set a project up, memgate doesn't load memories or start capture or cleanup there.
 
-For your next project, if you accepted that box, open Claude Code there and ask: "Turn on memgate and its capture here,
+For your next project, if you did that, open Claude Code there and ask: "Turn on memgate and its capture here,
 reading my messages from today on, following INSTALL.md in `PATH/TO/INSTALLED/memgate`." One box covers it, and it
-works from the next session. If you declined it, repeat steps 2 to 4, telling Claude to use the memgate you already
+works from the next session. If you didn't, repeat steps 2 to 4, telling Claude to use the memgate you already
 installed.
 
 [What the install changes](#what-the-install-changes) has the details, and [Uninstall](#uninstall) undoes it.
