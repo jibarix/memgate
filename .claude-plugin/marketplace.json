@@ -1,0 +1,11 @@
+{
+  "name": "memgate",
+  "owner": {"name": "memgate"},
+  "plugins": [
+    {
+      "name": "memgate",
+      "source": "./",
+      "description": "memgate's skills: memory-sort, memory-optimizer and wider-rules, switched on per onboarded project, and try-memgate, a test on your own project"
+    }
+  ]
+}

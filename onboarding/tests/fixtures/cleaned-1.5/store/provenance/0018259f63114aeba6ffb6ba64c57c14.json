@@ -1,0 +1,15 @@
+{
+ "write_id": "0018259f63114aeba6ffb6ba64c57c14",
+ "time": "2026-12-02T05:12:32+00:00",
+ "epoch": 1796188352.466503,
+ "op": "retire",
+ "changes": [
+  {
+   "key": "example-report-length",
+   "file": "archive/example-report-length.rev1.md",
+   "rev": "1"
+  }
+ ],
+ "session_id": "00000000-0000-0000-0000-000000000000",
+ "cwd": "PROJECT"
+}
