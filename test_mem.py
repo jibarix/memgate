@@ -2949,7 +2949,73 @@ class OnboardingSteps(Base):
         shutil.rmtree(self.old)
         out = self.onboarding()
         self.assertTrue(out.rstrip().endswith("Nothing needed."), out)
-        self.assertIn("CLAUDE.md imports AGENTS.md", out)
+        self.assertIn("Claude Code loads AGENTS.md through an import", out)
+
+    def test_agents_md_alone_counts_as_loaded_by_claude_until_a_claude_file_hides_it(self):
+        """As tried on Claude Code 2.1.358: AGENTS.md loads alone, with its imports; beside or below a CLAUDE.md or
+        CLAUDE.local.md it doesn't, unless imported."""
+        self.say("--history", "onboarded", "--clients", "claude")
+        (self.proj / "CLAUDE.md").unlink()
+        (self.proj / "AGENTS.md").write_text("- Rule one.\n@more.md\n", encoding="utf-8")
+        (self.proj / "more.md").write_text("- Rule two.\n", encoding="utf-8")
+        names = lambda: [f.name for f in self.steps.rule_inputs(self.proj, "claude")[0]]
+        self.assertEqual(names(), ["AGENTS.md", "more.md"])
+        self.assertIn("done: ", self.line(self.onboarding(), "rules-in-agents-md")[0])
+        self.check("claude", "pass")
+        (self.proj / "AGENTS.md").write_text("- Rule one, changed.\n@more.md\n", encoding="utf-8")
+        self.assertIn("needed: claude: no check saved for the current rule files", self.onboarding())
+        for f in (self.proj / "CLAUDE.local.md", self.proj.parent / "CLAUDE.md"):
+            f.write_text("Use plain words.\n", encoding="utf-8")
+            self.assertNotIn("AGENTS.md", names(), f)
+            row = self.line(self.onboarding(), "rules-in-agents-md")[0]
+            self.assertIn("needed: ", row)
+            self.assertIn(str(f), row)
+            f.unlink()
+        (self.proj / "CLAUDE.local.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        self.assertEqual(names(), ["CLAUDE.local.md", "AGENTS.md", "more.md"])
+        self.assertIn("done: ", self.line(self.onboarding(), "rules-in-agents-md")[0])
+
+    def test_imports_stop_after_the_four_hops_claude_code_follows(self):
+        """Past them a chain in a cloned repository reached files Claude Code itself never loads."""
+        (self.proj / "CLAUDE.md").unlink()
+        (self.proj / "AGENTS.md").write_text("@one.md\n", encoding="utf-8")
+        for name, then in (("one", "two.md"), ("two", "three.md"), ("three", "four.md"), ("four", ".env")):
+            (self.proj / f"{name}.md").write_text(f"@{then}\n", encoding="utf-8")
+        (self.proj / ".env").write_text("KEY=x\n", encoding="utf-8")
+        self.assertEqual([f.name for f in self.steps.rule_inputs(self.proj, "claude")[0]],
+                         ["AGENTS.md", "one.md", "two.md", "three.md", "four.md"])
+
+    def test_imports_are_read_as_claude_code_reads_them(self):
+        """code.claude.com/docs/en/memory: a path with backslashes isn't loaded, an escaped space is part of it."""
+        got = self.steps.imports(self.proj / "AGENTS.md", "@config\\private.md\n@C:\\x\\y.md\n@Design\\ Docs/api.md and @a/b.md\n")
+        self.assertEqual(got, ["Design Docs/api.md", "a/b.md"])
+        # Codex round 3: an example in a longer code span or fence was followed, and its file could reach the model
+        for text in ("Use ``cmd @private.md``", "``a ` @private.md``", "````\n```\n@private.md\n```\n````\n", "~~~\n```\n@private.md\n~~~\n"):
+            with self.subTest(text):
+                self.assertEqual(self.steps.imports(self.proj / "AGENTS.md", text + "\n@a/b.md\n"), ["a/b.md"])
+
+    def test_a_rule_file_on_another_machine_is_never_opened(self):
+        self.say("--history", "onboarded", "--clients", "claude")
+        (self.proj / "CLAUDE.md").unlink()
+        local = self.proj / "CLAUDE.local.md"
+        local.write_text("Use plain words.\n", encoding="utf-8")
+        real, opened = self.steps.is_remote, []
+        read = Path.read_text
+        with unittest.mock.patch.object(self.steps, "is_remote", lambda p: Path(p).name == local.name or real(p)), \
+                unittest.mock.patch.object(Path, "read_text", lambda f, *a, **k: opened.append(f.name) or read(f, *a, **k)):
+            self.assertEqual(self.steps.hides_agents_md(self.proj), local)
+            state, text = self.steps.step_rules({"top": self.proj})
+        self.assertEqual(state, self.steps.NEEDED)
+        self.assertIn("CLAUDE.local.md", text)
+        self.assertNotIn(local.name, opened)
+
+    def test_agents_md_in_the_claude_folder_alone_is_reported_as_unread_by_codex(self):
+        (self.proj / "CLAUDE.md").unlink()
+        (self.proj / ".claude").mkdir(exist_ok=True)
+        (self.proj / ".claude" / "AGENTS.md").write_text("- Rule one.\n", encoding="utf-8")
+        state, text = self.steps.step_rules({"top": self.proj})
+        self.assertEqual(state, self.steps.NEEDED)
+        self.assertIn("Codex doesn't load the 1 lines in .claude/AGENTS.md", text)
 
     def test_failed_check_stays_needed_until_a_pass_with_the_same_inputs(self):
         self.say("--history", "onboarded", "--clients", "codex")
@@ -3128,7 +3194,7 @@ class OnboardingSteps(Base):
         self.git("add", "AGENTS.md")
         self.say("--history", "onboarded", "--clients", "claude")
         rows = self.line(self.onboarding(), "rules-in-agents-md")
-        self.assertIn("CLAUDE.md excluded (.git/info/exclude); AGENTS.md tracked; CLAUDE.md doesn't import", rows[0])
+        self.assertIn("CLAUDE.md excluded (.git/info/exclude); AGENTS.md tracked; Claude Code doesn't load", rows[0])
 
     def test_an_import_on_a_network_path_is_not_opened(self):
         (self.proj / "CLAUDE.md").write_text("@//fileserver/share/rules.md\n@AGENTS.md\n", encoding="utf-8")

@@ -22,7 +22,7 @@ instruction missing from the ledger can't be put back later.
   points to. Check facts in files and transcripts; ask before opening email or other accounts.
 - At the top of the ledger, a short map: what the project does and who runs what; how it
   relates to the projects its memories name (what depends on what); which files each
-  client loads (Claude Code: CLAUDE.md and its imports; Codex: AGENTS.md).
+  client loads (Claude Code: CLAUDE.md and its imports, or AGENTS.md with no CLAUDE.md; Codex: AGENTS.md).
 
 ## 2. Read by topic, one row per instruction
 - Group the memories by topic, so duplicates and conflicts sit side by side.

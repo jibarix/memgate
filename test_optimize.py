@@ -649,6 +649,101 @@ class Run(Base):
         self.assertEqual(got["AGENTS.md"], ["row 1: the review blocks it"])
         self.assertEqual(got["CLAUDE.md"], ["it adds an import of AGENTS.md, which is blocked"])
 
+    def test_a_drafted_claude_md_that_would_hide_agents_md_is_blocked(self):
+        """Claude Code reads AGENTS.md itself only while no CLAUDE.md is there: a drafted one must import it."""
+        _, steps = self.opt.capture.load()
+        rule, top = "Be brief.\n", self.proj.resolve()
+        for name, live, drafts, held in (
+                ("doesn't import it", {"AGENTS.md": rule}, {"CLAUDE.md": rule}, True),
+                ("imports it", {"AGENTS.md": rule}, {"CLAUDE.md": "@AGENTS.md\n"}, False),
+                ("another spelling", {"AGENTS.md": rule}, {"CLAUDE.md": "@./AGENTS.md\n"}, False),
+                ("an example, not an import", {"AGENTS.md": rule}, {"CLAUDE.md": "```\n@AGENTS.md\n```\n"}, True),
+                ("in .claude", {"AGENTS.md": rule}, {".claude/CLAUDE.md": rule}, True),
+                ("in .claude, importing", {"AGENTS.md": rule}, {".claude/CLAUDE.md": "@../AGENTS.md\n"}, False),
+                ("hides .claude/AGENTS.md", {".claude/AGENTS.md": rule}, {"CLAUDE.md": rule}, True),
+                ("both new", {}, {"CLAUDE.md": rule, "AGENTS.md": rule}, True),
+                ("drops the import", {"AGENTS.md": rule, "CLAUDE.md": "@AGENTS.md\n"}, {"CLAUDE.md": rule}, True),
+                ("already hidden", {"AGENTS.md": rule, "CLAUDE.md": rule}, {"CLAUDE.md": "Be kind.\n"}, False),
+                ("in a subfolder", {"sub/AGENTS.md": rule}, {"sub/CLAUDE.md": rule}, True),
+                ("in a subfolder, imported by the top one", {"AGENTS.md": "@sub/AGENTS.md\n", "sub/AGENTS.md": rule},
+                 {"sub/CLAUDE.md": rule}, False),
+                ("two that hide it", {"AGENTS.md": rule}, {"CLAUDE.md": rule, ".claude/CLAUDE.md": rule}, True),
+                ("a file between drops it", {"AGENTS.md": rule, "CLAUDE.md": "@bridge.md\n", "bridge.md": "@AGENTS.md\n"},
+                 {"bridge.md": rule}, True)):
+            with self.subTest(name):
+                for f in [p for p in top.rglob("*.md")]:
+                    f.unlink()
+                work = self.home / name / "work"
+                for rel, text in live.items():
+                    w(top / rel, text)
+                for rel, text in drafts.items():
+                    w(work / "drafts" / rel, text)
+                files = [{"path": rel, "blocked": []} for rel in drafts]
+                got = {x["path"] for x, _ in self.opt.unread(steps, top, work, files, {})}
+                self.assertEqual(got, {r for r in drafts if r != "AGENTS.md"} if held else set())
+
+    def planned(self, live: dict, drafts: dict, rows: str, blocked=()):
+        """plan_ops on these project files, drafts and ledger rows: path -> why it is blocked."""
+        top, run = self.proj.resolve(), self.home / "run"
+        (top / "CLAUDE.md").unlink()
+        m = {"review": {"blocked": list(blocked)}, "problems": [], "originals": {}, "records": {}, "old": {}}
+        for rel, text in live.items():
+            w(top / rel, text)
+            m["originals"][rel] = self.opt.sha(top / rel)
+        for rel, text in drafts.items():
+            w(run / "work" / "drafts" / rel, text)
+        w(run / "work" / "ledger.md", HEAD + rows)
+        self.opt.plan_ops(self.mem, run, top, m, self.mem.dt.date.today())
+        return {x["path"]: "; ".join(x["blocked"]) for x in m["files"]}, m
+
+    def test_a_memory_moved_to_an_agents_md_claude_does_not_load_is_held_back(self):
+        """Codex round 2, 2026-12-31: auto memory is off by then, so the rule would reach no session."""
+        rows = "| 1 | feedback_tests | 1 | Run the tests. | FILE AGENTS.md | x | AGENTS.md:1 |\n"
+        for before in ("Be brief.\n", "Run the tests.\n"):  # edited, or already there
+            with self.subTest(before):
+                w(self.proj / "CLAUDE.md", "x")
+                got, m = self.planned({"AGENTS.md": before, "CLAUDE.local.md": "Plain words.\n"}, {"AGENTS.md": "Run the tests.\n"}, rows)
+                self.assertIn("doesn't load it here", got["AGENTS.md"])
+                self.assertTrue(self.opt.held_back(m))
+                self.assertEqual(m["same_files"], {})
+        w(self.proj / "CLAUDE.md", "x")  # Codex round 3: a destination written in capitals was missed
+        got, _ = self.planned({"AGENTS.md": "Run the tests.\n"}, {"AGENTS.md": "Run the tests.\n"}, rows.replace("AGENTS.md:1", "AGENTS.MD:1"))
+        self.assertEqual("doesn't load it here" in got.get("AGENTS.md", ""), os.path.normcase("A") == "a")
+        (self.proj / "CLAUDE.local.md").unlink()
+        w(self.proj / "CLAUDE.md", "x")  # with a CLAUDE.md that imports it, it goes ahead
+        got, m = self.planned({"AGENTS.md": "Be brief.\n"}, {"AGENTS.md": "Run the tests.\n", "CLAUDE.md": "@AGENTS.md\n"}, rows)
+        self.assertEqual(got, {"AGENTS.md": "", "CLAUDE.md": ""})
+
+    def test_blocking_an_import_checks_again_what_then_hides_agents_md(self):
+        """Codex round 2: the root CLAUDE.md was blocked after the other one, relying on its import, had passed."""
+        rows = "| 1 | a | 1 | x | FILE | x | extra/CLAUDE.md:1 |\n"
+        got, _ = self.planned({"AGENTS.md": "Be brief.\n"}, {
+            "CLAUDE.md": "@AGENTS.md\n@extra/CLAUDE.md\n", "extra/CLAUDE.md": "x\n", ".claude/CLAUDE.md": "Be kind.\n"}, rows, ["1"])
+        self.assertIn("which is blocked", got["CLAUDE.md"])
+        self.assertIn("would stop reading AGENTS.md", got[".claude/CLAUDE.md"])
+
+    def test_a_run_holds_back_a_new_claude_md_that_would_hide_agents_md(self):
+        (self.proj / "CLAUDE.md").unlink()
+        w(self.proj / "AGENTS.md", "# Project\n\nBe brief.\n")
+        self.run_with(**{"draft-repair": draft})  # told once, and it drafts the same again
+        got = {x["path"]: x["blocked"] for x in self.opt.drafted(self.d, str(self.proj))[2]["files"]}
+        self.assertTrue(any("would stop reading AGENTS.md" in b for b in got["CLAUDE.md"]), got)
+
+    def test_a_memory_moved_to_an_agents_md_claude_does_not_load_is_not_retired(self):
+        """Codex, 2026-12-31: with a CLAUDE.local.md there, the moved rule reached no session and its record went."""
+        top = self.proj.resolve()
+        (top / "CLAUDE.md").unlink()
+        w(top / "AGENTS.md", "Run the tests.\n")
+        m = {"checkout": str(top), "retire_to": {"tests": {"to": ["AGENTS.md"]}}}
+        gone = lambda: self.opt.unusable(self.mem, self.d, m, "tests", self.mem.dt.date.today())
+        self.assertEqual(gone(), [])
+        for f in (top / "CLAUDE.local.md", top.parent / "CLAUDE.md"):
+            w(f, "Use plain words.\n")
+            self.assertIn(str(f), gone()[0])
+            f.unlink()
+        w(top / "CLAUDE.local.md", "@AGENTS.md\n")
+        self.assertEqual(gone(), [])
+
     def test_a_draft_that_is_not_an_instruction_file_is_blocked(self):
         def draft_extra(run):
             draft(run)
@@ -1445,7 +1540,11 @@ class StoreRecords(Base):
     def test_a_file_destination_changed_since_the_review_refuses(self):
         """A row moved into a file the drafts leave as it is: the retirement rests on that file, so apply checks it."""
         w(self.proj / "AGENTS.md", "# Agents\n\nThe menu lives in menu.py.\n")
+        live = self.proj / "CLAUDE.md"
+        w(live, live.read_text(encoding="utf-8") + "\n@AGENTS.md\n")
         def same_agents(run):
+            f = run / "work" / "drafts" / "CLAUDE.md"
+            w(f, f.read_text(encoding="utf-8") + "\n@AGENTS.md\n")
             w(run / "work" / "drafts" / "AGENTS.md", "# Agents\n\nThe menu lives in menu.py.\n")
             led = (run / "work" / "ledger.md").read_text(encoding="utf-8")
             w(run / "work" / "ledger.md", led.replace("| FILE CLAUDE.md | a rule for the project | CLAUDE.md:7 |",
@@ -1457,6 +1556,20 @@ class StoreRecords(Base):
         out = self.hook("pre-tool-use", self.cmd(f"--apply {m['run']}"))
         self.assertEqual(out.get("permissionDecision"), "deny")
         self.assertIn("AGENTS.md changed since the review", out["permissionDecisionReason"])
+
+    def test_a_file_that_hides_a_destination_since_the_plan_refuses(self):
+        """Codex round 3: a CLAUDE.local.md added after the plan left the moved rule where no Claude session reads it."""
+        (self.proj / "CLAUDE.md").rename(self.proj / "AGENTS.md")
+        def to_agents(run):
+            w(run / "work" / "ledger.md", (run / "work" / "ledger.md").read_text(encoding="utf-8").replace("CLAUDE.md", "AGENTS.md"))
+            (run / "work" / "drafts" / "CLAUDE.md").replace(run / "work" / "drafts" / "AGENTS.md")
+        self.more = to_agents
+        m = self.drafted()
+        run_dir = self.opt.drafted(self.d, str(self.proj))[1]
+        self.assertEqual(self.opt.changed(self.d, run_dir, m), [])
+        w(self.proj / "CLAUDE.local.md", "Plain words.\n")
+        why = self.opt.changed(self.d, run_dir, m)
+        self.assertTrue(any("AGENTS.md" in x and "doesn't load it here" in x for x in why), why)
 
     def test_a_record_no_longer_valid_at_approval_refuses(self):
         m = self.drafted()

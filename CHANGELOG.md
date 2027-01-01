@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.16.3 (2026-12-31)
+
+- **`AGENTS.md` without a `CLAUDE.md`:** by default, Claude Code 2.1.277 and later reads `AGENTS.md` itself when no `CLAUDE.md`,
+  `.claude/CLAUDE.md` or `CLAUDE.local.md` is there or in a folder above. memgate now counts it as Claude's rule file in
+  the setup report, load check, capture, size check and cleanup, and no longer asks for a `CLAUDE.md` that imports it. A
+  `CLAUDE.md` that imports `AGENTS.md` works as before.
+- **`CLAUDE.local.md`** counts among Claude's rule files. Projects that have one, or that have only `AGENTS.md`, are
+  asked for Claude's load check once more.
+- **Cleanup:** it holds back a draft that would stop Claude Code reading `AGENTS.md`, and a memory's move to an
+  `AGENTS.md` that Claude Code doesn't load. It checks when it plans and again just before it applies.
+- **Imports** in rule files are followed as Claude Code's docs describe: four levels deep, not when written with
+  backslashes or shown as an example in code (one that runs over two lines can still be
+  followed), and with escaped spaces.
+- **Limits:** memgate doesn't read Claude Code's version or its "Project instructions" setting. On an older version, or
+  with the setting changed or `AGENTS.md` support turned off, the report can be wrong; the load check shows it. It also
+  goes by the project's top folder, so a session started in a subfolder with its own `CLAUDE.md` can load less.
+
 ## 1.16.2 (2026-12-31)
 
 No change to how memgate works.

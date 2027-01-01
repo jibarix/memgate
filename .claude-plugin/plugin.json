@@ -1,5 +1,5 @@
 {
   "name": "memgate",
-  "version": "1.16.2",
+  "version": "1.16.3",
   "description": "Checked memory for Claude Code, best started in a new project; you can also add it to one you already have. This plugin installs only memgate's skills: to turn the memory on, follow the README."
 }

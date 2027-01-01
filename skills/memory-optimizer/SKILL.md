@@ -27,9 +27,10 @@ names the model used for each step. Count the run with mem.py's command: first `
   memory, saying why.
 - Fold into existing lines; don't repeat what the file already says. A rule that's costly
   to break goes near the top of its file: earlier instructions are followed better.
-- Put rules where every client that works there loads them: AGENTS.md, with CLAUDE.md
-  importing it (`@AGENTS.md`). If the work is usually done from another folder, add a
-  one-line pointer there too. Before writing either file in a public repository, add
+- Put rules where every client that works there loads them: AGENTS.md. Claude Code reads
+  it itself only when no CLAUDE.md or CLAUDE.local.md is there or in a folder above; if one
+  is, the project's CLAUDE.md must import it (`@AGENTS.md`). Don't add one otherwise. If the work is
+  usually done from another folder, add a one-line pointer there too. Before writing either file in a public repository, add
   both to the project's `.gitignore` (make one if there is none), so `git add` skips them
   (not once tracked); in a private one tracking them is fine.
 - Keep the owner's meaning exactly: don't widen a rule or drop its condition; keep the

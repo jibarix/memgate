@@ -527,6 +527,11 @@ def held_back(m: dict) -> list:
         f"record {r['key']}: {'; '.join(r['blocked'])}" for r in m.get("new_records", []) if r["blocked"]]
 
 
+def places(cell: str) -> set:
+    """The drafts a ledger row's last cell names as path:line, found as check_ledger.py finds them (AGENTS.MD too)."""
+    return {p.replace("\\", "/").removeprefix("work/drafts/") for p in re.findall(r"([^\s;,`]+):\d+", cell)}
+
+
 def imported_before(o: Path) -> set:
     """The old memories (origin, or the key) whose records an applied run in this folder imported, and none of whose
     rows it held back: a memory split between an imported record and a blocked line stays in the rerun."""
@@ -544,8 +549,7 @@ def imported_before(o: Path) -> set:
         stopped = [x["path"] for x in m.get("files", []) if x["blocked"]] + [
             f"records/{r['key']}.json" for r in m.get("new_records", []) if r["blocked"]]
         held = {name(c[1]) for _, c in ledger_rows(led) if "ALL" in blocked or c[0] in blocked or any(
-            check_ledger.same_file(p.removeprefix("work/drafts/"), s)
-            for p in re.findall(r"([\w./\\-]+\.(?:md|json)):\d+", c[6]) for s in stopped)}
+            check_ledger.same_file(p, s) for p in places(c[6]) for s in stopped)}
         names |= {name(str((r.get("item") or {}).get("origin") or r["key"])) for r in m.get("new_records", [])
                   if not r.get("blocked")} - held
     return names
@@ -922,6 +926,10 @@ def problems(mem, run_dir: Path, top: Path, names: Path, today) -> tuple:
     other = kept_lines(run_dir / "inputs", work / "drafts", text)
     for f in sorted((work / "drafts" / "records").glob("*.json")):
         other += candidate(mem, f, run_dir, top, today)[2]
+    drafts = [{"path": rel, "blocked": []} for f in sorted((work / "drafts").rglob("*")) if f.is_file()
+              and not (rel := f.relative_to(work / "drafts").as_posix()).startswith("records/")]
+    _, steps = capture.load()
+    other += [f"{x['path']}: {why}" for x, why in unread(steps, top, work, drafts, pointed_at(ledger_rows(text)))]
     return ledger, other
 
 
@@ -977,18 +985,57 @@ def parse_review(text: str, row_ids=None) -> dict:
 UPDATABLE = ("kind", "source", "valid", "check", "scope", "conditions", "paths", "statement")  # what mem.py update sets
 
 
+def pointed_at(rows: list) -> dict:
+    """draft file (relative to drafts) -> ids of the rows that point into it"""
+    dest = {}
+    for _, c in rows:
+        for p in places(c[6]):
+            dest.setdefault(p, set()).add(c[0])
+    return dest
+
+
+def unread(steps, top: Path, work: Path, files: list, dest: dict) -> list:
+    """(draft, why) for the drafts that would leave an AGENTS.md where Claude Code doesn't read it: the ones that
+    together stop it reading an AGENTS.md it reads now or a new one; with none of those, each AGENTS.md a memory
+    was moved to that Claude Code doesn't read anyway. Blocked files don't count as applied."""
+    live = [x for x in files if not x["blocked"]]
+    draft = lambda xs: {steps.path_key(top / x["path"]): work / "drafts" / x["path"] for x in xs}
+    home = lambda f: f.parent.parent if f.parent.name == ".claude" else f.parent
+    proj = work.parent / "inputs" / "project"
+    at = {top} | {home(top / x["path"]) for x in files} | {home(top / f.relative_to(proj)) for f in proj.rglob("AGENTS.md")}
+    out = []
+    for folder in sorted(at):
+        was, hider = steps.unloaded_agents(top, folder), steps.hides_agents_md(folder, above=folder == top)
+        for a in steps.unloaded_agents(top, folder, draft(live)):
+            if a in was or (hider and not steps.present(a)):
+                continue  # not these drafts' doing
+            kept = [x for x in live if top / x["path"] == a]
+            for x in live:
+                if x in kept:
+                    continue
+                if a in steps.unloaded_agents(top, folder, draft([*kept, x])):
+                    out.append((x, f"with it Claude Code would stop reading {a.relative_to(top).as_posix()}, which "
+                                   "it doesn't import"))
+                else:
+                    kept.append(x)
+    if out:
+        return out
+    return [(x, f"a memory goes to it, but Claude Code doesn't load it here: it reads {steps.hides_agents_md(home(f), draft(live))} "
+                "in its place, so a CLAUDE.md in the project must import it")
+            for x in live if (f := top / x["path"]).name == "AGENTS.md"
+            and any(check_ledger.same_file(k, x["path"]) for k in dest)
+            and f in steps.unloaded_agents(top, home(f), draft(live))]
+
+
 def plan_ops(mem, run_dir: Path, top: Path, m: dict, today) -> None:
     """The operations an apply would make, and which the review or the checks block: m["files"], m["records"],
     m["retire"] (store records the ledger retires: the session retires them, the owner's through their box)."""
+    _, steps = capture.load()
     work = run_dir / "work"
     ledger = (work / "ledger.md").read_text(encoding="utf-8")
     rows = ledger_rows(ledger)
     blocked_rows = set(m["review"]["blocked"])
-    dest = {}  # draft file (rel to drafts) -> rows that point into it
-    for _, c in rows:
-        for p in re.findall(r"([\w./\\-]+\.(?:md|json)):\d+", c[6]):
-            dest.setdefault(p.replace("\\", "/").removeprefix("work/drafts/"), set()).add(c[0])
-    bad = {}
+    dest, bad = pointed_at(rows), {}
     for p in m["problems"]:
         bad.setdefault(p.split(":")[0].removeprefix("work/drafts/"), []).append(p)
     files, same_files = [], {}
@@ -1011,10 +1058,11 @@ def plan_ops(mem, run_dir: Path, top: Path, m: dict, today) -> None:
         if "ALL" in blocked_rows:
             why.append("the review blocks everything")
         files.append({"path": rel, "before": before, "after": sha(f), "blocked": why})
-    held = {x["path"] for x in files if x["blocked"]}
-    while held:  # a draft that adds an import of a blocked file would import a file that isn't there
-        more = set()
-        for x in files:
+    more = True
+    while more:  # blocking one draft can leave another importing a missing file or hiding an AGENTS.md: until none does
+        held = {x["path"] for x in files if x["blocked"]}
+        more = []
+        for x in files:  # a draft that adds an import of a blocked file would import a file that isn't there
             if x["blocked"]:
                 continue
             live = top / x["path"]
@@ -1024,9 +1072,16 @@ def plan_ops(mem, run_dir: Path, top: Path, m: dict, today) -> None:
                 target = line.strip()[1:] if line.strip().startswith("@") else ""
                 rel = os.path.normpath(str(Path(x["path"]).parent / target)).replace("\\", "/") if target else ""
                 if rel in held:
-                    x["blocked"].append(f"it adds an import of {rel}, which is blocked")
-                    more.add(x["path"])
-        held = more
+                    more.append((x, f"it adds an import of {rel}, which is blocked"))
+        more = more or unread(steps, top, work, files, dest)
+        for x, why in more:
+            x["blocked"].append(why)
+    same = [{"path": rel, "before": h, "after": h, "blocked": []} for rel, h in same_files.items()]
+    for x, why in unread(steps, top, work, files + same, dest):  # a memory said to be in a file that stays as it is
+        if x["path"] in same_files:
+            x["blocked"].append(why)
+            files.append(x)
+            del same_files[x["path"]]
     records, same_records = [], set()
     store = Path(m["store"]) if m.get("store") else None
     for f in sorted((work / "drafts" / "records").glob("*.json")):
@@ -1073,7 +1128,7 @@ def plan_ops(mem, run_dir: Path, top: Path, m: dict, today) -> None:
             if c[4].upper().startswith("RETIRE"):
                 why.append(f"row {c[0]}: {c[5].strip()}")
                 continue
-            to = {p.replace("\\", "/").removeprefix("work/drafts/") for p in re.findall(r"([\w./\\-]+\.(?:md|json)):\d+", c[6])}
+            to = places(c[6])
             if c[4].upper().startswith("KEEP") and (f"records/{k}.json" in to or not any(t.startswith("records/") for t in to)):
                 return None
             if not to or not to <= lands:
@@ -1270,7 +1325,13 @@ def changed(d: Path, run_dir: Path, m: dict) -> list:
         now = sha(live) if live.is_file() else None
         if now not in (op["before"], op["after"]):  # after: an apply that stopped is resumed
             why.append(f"{op['path']} changed since the review")
-    ledger = (run_dir / "work" / "ledger.md").as_posix()
+    led = run_dir / "work" / "ledger.md"
+    if led.is_file():  # a CLAUDE.md or CLAUDE.local.md added since the plan can keep Claude Code from a file a memory went to
+        _, steps = capture.load()
+        kept = [{"path": rel, "blocked": []} for rel in m.get("same_files", {})]
+        why += [f"{x['path']}: {said}" for x, said in unread(steps, top, run_dir / "work", m.get("files", []) + kept,
+                                                             pointed_at(ledger_rows(led.read_text(encoding="utf-8"))))]
+    ledger = led.as_posix()
     for r in m.get("new_records", []):
         if r["blocked"] or r.get("update"):
             continue
@@ -1305,10 +1366,18 @@ def ours(f: Path, r: dict) -> bool:
 
 
 def unusable(mem, d: Path, m: dict, k: str, today) -> list:
-    """The record destinations of store record k that a session wouldn't load now: missing, held, or invalid."""
+    """The destinations of store record k that a session wouldn't load now: a record that is missing, held or
+    invalid, or an AGENTS.md that Claude Code reads a CLAUDE.md in place of."""
     out = []
     for p in ((m.get("retire_to") or {}).get(k) or {}).get("to", []):
         if not p.startswith("records/"):
+            if Path(p).name == "AGENTS.md":
+                _, steps = capture.load()
+                top = Path(m["checkout"])
+                f = top / p
+                folder = f.parent.parent if f.parent.name == ".claude" else f.parent
+                if f in steps.unloaded_agents(top, folder):
+                    out.append(f"{p} (Claude Code reads {steps.hides_agents_md(folder)} in its place)")
             continue
         f = d / "active" / (p[len("records/"):-len(".json")] + ".md")
         try:

@@ -29,10 +29,10 @@ NEEDED, DONE, LEFT, NA, CANT = "needed", "done", "left by the owner", "not appli
 # test_mem.py fails when one changes and this doesn't: then add, update or retire a step, or, when the
 # change needs none, update the hash and say "Onboarding steps: none needed" in that version's CHANGELOG.
 # Either way set "version" to the release and name reviewed_token() in its entry ("Cleanup files reviewed: ...").
-REVIEWED = {"version": "1.15.0", "files": {
-    "skills/memory-optimizer/SKILL.md": "befc91b86b11c8187bcafd697a2a5db9bcd61ff76a8a23f4e4a60e193f0f3c67",
+REVIEWED = {"version": "1.16.3", "files": {
+    "skills/memory-optimizer/SKILL.md": "2a8ce05eef7980af4eff6dd1437c237dfb9f3b4ef5f73cd2c654482fd5185f2b",
     "skills/memory-optimizer/check_ledger.py": "56be5e75d6825029ef10239b5729ba3bbf5238509411a387966e471d3e15f82d",
-    "skills/memory-sort/SKILL.md": "6b5c80ac3fa0979a9391bc4c2277122c6283d189bf301945d6fe14fd184bdbad",
+    "skills/memory-sort/SKILL.md": "aa06e34bc70ae777a3a7ca12d80595bc40fb8d9c85f4f52a48d69f7a924170a7",
     "skills/memory-sort/owner_messages.py": "8ffec90f982f8d37dae20399f03ae2cd79cabe29cccd1ef15c71547182361635",
 }}
 
@@ -76,19 +76,23 @@ def git_state(top: Path, name: str) -> str:
     return "untracked"
 
 
-IMPORT_RE = re.compile(r"(?<![\w`@])@([a-zA-Z][a-zA-Z0-9+.-]*://\S+|(?:~|\.{1,2}|[A-Za-z]:)?[/\\]?[\w.\-/\\~]+)")
+IMPORT_RE = re.compile(r"(?<![\w`@])@([a-zA-Z][a-zA-Z0-9+.-]*://\S+|(?:~|\.{1,2}|[A-Za-z]:)?[/\\]?(?:\\ |[\w.\-/\\~])+)")
 
 
 def imports(f: Path, text: str) -> list:
-    """`@path` imports in a Claude instruction file, outside code fences and inline code."""
-    out, fence = [], False
+    """`@path` imports in a Claude instruction file, outside code fences and inline code. As in Claude Code, a space
+    is written `\\ ` and a path with any other backslash isn't imported."""
+    out, fence = [], ""
     for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-            continue
-        if not fence:
-            line = re.sub(r"`[^`]*`", "", line)
-            out += [m.group(1) for m in IMPORT_RE.finditer(line)]
+        mark = re.match(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)", line)
+        if fence:  # closed by the same character, at least as many, with nothing after
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        else:
+            line = re.sub(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", "", line)  # a code span ends at as many backticks
+            out += [p for m in IMPORT_RE.finditer(line) if "\\" not in (p := m.group(1).replace("\\ ", " "))]
     return out
 
 
@@ -116,17 +120,54 @@ def outside_ok(top: Path) -> bool:
         return False
 
 
+CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+AGENTS_FILES = ("AGENTS.md", ".claude/AGENTS.md")  # what Claude Code reads itself when none of CLAUDE_FILES is there
+HOPS = 4  # imports of imports Claude Code follows (code.claude.com/docs/en/memory#import-additional-files)
+
+
+def path_key(f) -> str:
+    return os.path.normcase(os.path.normpath(str(f)))
+
+
+def present(f: Path, drafts=None) -> bool:
+    """Whether f is there: drafted, a file, or a link to another machine, which is never followed."""
+    return path_key(f) in (drafts or {}) or (is_remote(str(f)) and not is_remote(str(f.anchor))) or f.is_file()
+
+
+def hides_agents_md(folder: Path, drafts=None, above=True):
+    """The file that keeps Claude Code from reading AGENTS.md on its own: any of CLAUDE_FILES in this folder or (above)
+    one over it, the user's ~/.claude/CLAUDE.md aside; None when there is none. Claude Code's default, from
+    v2.1.277 (code.claude.com/docs/en/memory#agentsmd); an older version or its Project instructions setting can
+    differ, which the load check shows."""
+    own = path_key(Path.home() / ".claude" / "CLAUDE.md")
+    for at in (folder, *(folder.parents if above else ())):
+        for n in CLAUDE_FILES:
+            if path_key(at / n) != own and present(at / n, drafts):
+                return at / n
+    return None
+
+
 def rule_inputs(top: Path, client: str) -> tuple:
-    """(files read, files that can't be verified) for one client in one checkout. Claude: CLAUDE.md,
-    .claude/CLAUDE.md and every file they import, followed; Codex: AGENTS.md and AGENTS.override.md.
+    """(files read, files that can't be verified) for one client in one checkout. Claude: CLAUDE_FILES, or
+    AGENTS_FILES when nothing hides them, and the files they import, followed as far as Claude Code does; Codex:
+    AGENTS.md and AGENTS.override.md.
     Instruction files in subfolders and the user's global files are not included. Nor is a file outside the
     checkout, whatever link or import leads there, unless the user let Claude Code load those (outside_ok): what
     is read here can be sent to the model, and a cloned repository's CLAUDE.md can name any file."""
-    names = ("CLAUDE.md", ".claude/CLAUDE.md") if client == "claude" else ("AGENTS.md", "AGENTS.override.md")
-    todo = [top / n for n in names]
+    if client != "claude":
+        names = ("AGENTS.md", "AGENTS.override.md")
+    else:
+        names = CLAUDE_FILES if hides_agents_md(top) else AGENTS_FILES
+    return follow(top, [top / n for n in names], client == "claude")
+
+
+def follow(top: Path, starts: list, with_imports: bool, drafts=None) -> tuple:
+    """rule_inputs for these files. drafts: path_key -> the draft read in that file's place."""
+    drafts = drafts or {}
+    todo = [(f, 0) for f in starts]  # in order of hops, so a file reached twice counts at its shortest
     seen, cant, done, base, outside = [], [], set(), top.resolve(), None
     while todo:
-        f = todo.pop(0)
+        f, hops = todo.pop(0)
         if is_remote(str(f)):
             cant.append(str(f))
             continue
@@ -143,12 +184,13 @@ def rule_inputs(top: Path, client: str) -> tuple:
             outside = outside_ok(top) if outside is None else outside
             if not outside:
                 continue
-        if not f.is_file():
+        src = drafts.get(path_key(f), f)
+        if not src.is_file():
             continue
         seen.append(f)
-        if client == "claude":
+        if with_imports and hops < HOPS:
             try:
-                text = f.read_text(encoding="utf-8", errors="replace")
+                text = src.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 cant.append(str(f))
                 continue
@@ -157,8 +199,21 @@ def rule_inputs(top: Path, client: str) -> tuple:
                 if re.match(r"^[a-z][a-z0-9+.-]*://", p, re.I) or str(p).replace("\\", "/").startswith("//"):
                     cant.append(p)
                     continue
-                todo.append(Path(p) if os.path.isabs(p) else (f.parent / p))
+                todo.append((Path(p) if os.path.isabs(p) else (f.parent / p), hops + 1))
     return seen, cant
+
+
+def unloaded_agents(top: Path, folder: Path, drafts=None) -> list:
+    """The AGENTS_FILES in a folder of the checkout that Claude Code doesn't load: one of CLAUDE_FILES is read in
+    their place, and neither it nor what the top folder loads imports them. In a subfolder only its own files hide them."""
+    there = [folder / n for n in AGENTS_FILES if present(folder / n, drafts)]
+    if not there or not hides_agents_md(folder, drafts, above=path_key(folder) == path_key(top)):
+        return []
+    first = CLAUDE_FILES if hides_agents_md(top, drafts) else AGENTS_FILES
+    starts = [top / n for n in first] + [folder / n for n in CLAUDE_FILES]
+    real = lambda f: path_key(f if is_remote(str(f)) else f.resolve())  # a CLAUDE.md linked to AGENTS.md loads it
+    loaded = {real(f) for f in follow(top, starts, True, drafts)[0]}
+    return [f for f in there if real(f) not in loaded]
 
 
 def inputs_hash(top: Path, client: str) -> tuple:
@@ -307,25 +362,28 @@ def history(d: Path, state: dict) -> tuple:
 # ---------- the steps ----------
 def step_rules(ctx):
     top = ctx["top"]
-    claude = [n for n in ("CLAUDE.md", ".claude/CLAUDE.md") if (top / n).is_file()]
-    agents = (top / "AGENTS.md").is_file()
+    claude = [n for n in (*CLAUDE_FILES, ".claude/AGENTS.md") if present(top / n)]  # read by Claude, not by Codex
+    agents = present(top / "AGENTS.md")
     if not claude and not agents:
         return NA, "no CLAUDE.md or AGENTS.md here"
     where = "; ".join(f"{n} {git_state(top, n)}" for n in claude + (["AGENTS.md"] if agents else []))
-    if not claude:
-        return NEEDED, f"{where}; Claude Code doesn't read AGENTS.md without a CLAUDE.md importing it"
     if not agents:
-        lines = sum(1 for _ in (top / claude[0]).read_text(encoding="utf-8", errors="replace").splitlines())
-        return NEEDED, f"{where}; no AGENTS.md, so Codex doesn't load the {lines} lines in {claude[0]}"
+        read = {path_key(f) for f in rule_inputs(top, "claude")[0]}  # a link elsewhere isn't opened to count its lines
+        lines = [f"the {len((top / n).read_text(encoding='utf-8', errors='replace').splitlines())} lines in {n}"
+                 if path_key(top / n) in read else n for n in claude]
+        return NEEDED, f"{where}; no AGENTS.md, so Codex doesn't load {', '.join(lines)}"
     if (top / "AGENTS.override.md").is_file():
         where += "; AGENTS.override.md is here, and Codex reads it in place of AGENTS.md"
-    files, _ = rule_inputs(top, "claude")
-    if not any(os.path.normcase(str(f)) == os.path.normcase(str(top / "AGENTS.md")) for f in files):
-        return NEEDED, f"{where}; {claude[0]} doesn't import AGENTS.md, so the two can differ"
+    if path_key(top / "AGENTS.md") not in {path_key(f) for f in rule_inputs(top, "codex")[0]}:
+        return CANT, f"{where}; AGENTS.md is a link that leads outside this project, so it isn't opened"
+    hider = hides_agents_md(top)
+    if top / "AGENTS.md" in unloaded_agents(top, top):
+        return NEEDED, (f"{where}; Claude Code doesn't load AGENTS.md here: {hider} is read in its place and doesn't "
+                        "import it. A CLAUDE.md in this project with the line @AGENTS.md loads it")
     if not (top / "AGENTS.md").read_text(encoding="utf-8", errors="replace").strip():
         return NEEDED, f"{where}; AGENTS.md is empty"
-    return DONE, (f"{where}; {claude[0]} imports AGENTS.md (whether every moved rule arrived is the load "
-                  "check's to show)")
+    how = "Claude Code loads AGENTS.md through an import" if hider else "Claude Code (2.1.277 or later) reads AGENTS.md itself"
+    return DONE, f"{where}; {how} (whether every moved rule arrived is the load check's to show)"
 
 
 def step_held(ctx):
@@ -530,8 +588,8 @@ def step_agents(ctx):
 STEPS = [
     {"id": "rules-in-agents-md", "since": "1.6.0", "check": step_rules,
      "why": "Rules moved into CLAUDE.md alone reach Claude but not Codex; since memory-optimizer 2026-12-02 "
-            "they go in AGENTS.md, which CLAUDE.md imports.",
-     "how": "memory-optimizer step 2 (rules in AGENTS.md, CLAUDE.md importing it) and step 4 (back up, write). "
+            "they go in AGENTS.md, which Claude Code reads too: itself when there is no CLAUDE.md, else imported.",
+     "how": "memory-optimizer step 2 (rules in AGENTS.md; a CLAUDE.md that is there imports it) and step 4 (back up, write). "
             "Before writing, if the repository is public, git-ignore both (add them to .gitignore, or make one): "
             "git add then skips them (in a private one tracking is fine). One git already tracks stays tracked: a private "
             "CLAUDE.md's rules never go into a tracked AGENTS.md: they stay in CLAUDE.md, listed in the report; lines "

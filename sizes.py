@@ -7,7 +7,7 @@ name at most 64 characters, description at most 1,024, description + when_to_use
 the skill listing), SKILL.md under 500 lines. Instruction files (https://code.claude.com/docs/en/memory):
 CLAUDE.md under 200 lines; Codex reads at most 32 KiB of AGENTS.md by default (project_doc_max_bytes, codex-rs
 config_toml.rs DEFAULT_PROJECT_DOC_MAX_BYTES), for all the AGENTS.md files it joins together. A file given on
-the command line gets both checks: give it only files Claude loads (a CLAUDE.md, or an AGENTS.md it imports)."""
+the command line gets both checks: give it only files Claude loads (a CLAUDE.md, an AGENTS.md it imports, or an AGENTS.md with no CLAUDE.md)."""
 import re, sys
 from pathlib import Path
 
